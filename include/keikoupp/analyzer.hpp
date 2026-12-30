@@ -82,16 +82,17 @@ struct ring_buffer {
     std::size_t head_ = 0;
     std::size_t size_ = 0;
 
-    std::size_t size() const noexcept { return size_; }
-    bool empty() const noexcept { return size_ == 0; }
+    [[nodiscard]] std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
 
-    T& front() noexcept { return buf_[head_]; }
-    T& at(std::size_t i) noexcept {
+    [[nodiscard]] T& front() noexcept { return buf_[head_]; }
+    [[nodiscard]] T const& front() const noexcept { return buf_[head_]; }
+    [[nodiscard]] T& at(std::size_t i) noexcept {
         std::size_t idx = head_ + i;
         if (idx >= N) idx -= N;
         return buf_[idx];
     }
-    T const& at(std::size_t i) const noexcept {
+    [[nodiscard]] T const& at(std::size_t i) const noexcept {
         std::size_t idx = head_ + i;
         if (idx >= N) idx -= N;
         return buf_[idx];
@@ -123,7 +124,7 @@ struct sorted_median {
     detail::array<double, N> buf_{};
     std::size_t sz_ = 0;
 
-    std::size_t size() const noexcept { return sz_; }
+    [[nodiscard]] std::size_t size() const noexcept { return sz_; }
 
     void insert(const double v) noexcept {
         if (sz_ >= N || detail::isnan_d(v)) return;
@@ -155,7 +156,7 @@ struct sorted_median {
         }
     }
 
-    double median() const noexcept {
+    [[nodiscard]] double median() const noexcept {
         if (sz_ == 0) return std::numeric_limits<double>::quiet_NaN();
         return buf_[sz_ / 2];
     }
@@ -224,12 +225,12 @@ public:
     /**
      * @brief 現在の EMA 値。1 点も投入していない場合は NaN。
      */
-    double ema() const noexcept { return ema_; }
+    [[nodiscard]] double ema() const noexcept { return ema_; }
 
     /**
      * @brief スパイク CUSUM が閾値を超えたままになっているか (検出進行中)。
      */
-    bool spike() const noexcept { return s_spike_ > C.spike_h; }
+    [[nodiscard]] bool spike() const noexcept { return s_spike_ > C.spike_h; }
 
     /**
      * @brief 現在の傾向分類。
@@ -239,7 +240,7 @@ public:
      *          これにより realtime モードでも時間軸の単位に依存しない。
      * @note realtime モードでは時刻が単調非減少で投入されることを前提とする。
      */
-    trend trend() const noexcept {
+    [[nodiscard]] trend trend() const noexcept {
         const std::size_t n = pts_.size();
         if (n < C.window || n < 2) return trend_t::unknown;
         const double s = slope();
@@ -258,7 +259,7 @@ public:
      *          大きな絶対時刻・値のオフセットによる桁落ちと、差分更新の
      *          丸め誤差蓄積を避ける。
      */
-    double slope() const noexcept {
+    [[nodiscard]] double slope() const noexcept {
         const std::size_t n = pts_.size();
         if (n < C.window) return nan_;
         const double dn = static_cast<double>(n);
@@ -285,7 +286,7 @@ public:
      * @brief 固定サンプルモード用: 次サンプルの予測値 = ema + slope * 1。
      * @note TimeMode::realtime では宣言されない (誤用はコンパイル時拒否)。
      */
-    double next() const noexcept requires (M == TimeMode::fixed) {
+    [[nodiscard]] double next() const noexcept requires (M == TimeMode::fixed) {
         return ema_ + slope();
     }
 
@@ -293,7 +294,7 @@ public:
      * @brief 実時間モード用: 時刻 t における予測値 = ema + slope * (t - t_last)。
      * @note TimeMode::fixed では宣言されない (誤用はコンパイル時拒否)。
      */
-    double forecast(double t) const noexcept requires (M == TimeMode::realtime) {
+    [[nodiscard]] double forecast(double t) const noexcept requires (M == TimeMode::realtime) {
         return ema_ + slope() * (t - last_t_);
     }
 

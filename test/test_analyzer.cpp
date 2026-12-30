@@ -307,3 +307,17 @@ TEST_CASE("wrong-mode member calls are rejected at compile time") {
     static_assert(!has_next<rt_an>);
     SUCCEED();
 }
+
+TEST_CASE("ring_buffer const front returns oldest element") {
+    keikoupp::ring_buffer<int, 3> rb;
+    rb.push_back(1);
+    rb.push_back(2);
+    rb.push_back(3);
+    rb.push_back(4);
+    REQUIRE(rb.front() == 2);
+    const auto& crb = rb;
+    REQUIRE(crb.size() == 3);
+    REQUIRE(crb.front() == 2);
+    REQUIRE(crb.at(0) == 2);
+    REQUIRE(crb.at(2) == 4);
+}
