@@ -140,6 +140,7 @@ int main() {
    分類が **`rising` / `falling` に変化する遷移時のみ** `trend_up` / `trend_down` を発火する（`flat` への復帰は通知しない）。
 
 1 点の `push` 内で検知と通知が完結し、履歴は各 CUSUM と窓にのみ保持される。
+`NaN` や `±Inf` を含む入力（`push` の値、realtime では時刻）は無視され、解析器の状態は変更されない。
 
 ## WASI環境対応
 

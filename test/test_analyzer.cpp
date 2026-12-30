@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <keikoupp/analyzer.hpp>
@@ -112,6 +113,61 @@ TEST_CASE("trend fires only when classification changes") {
     REQUIRE(count(evs, keikoupp::event::trend_up) == 1);
     REQUIRE(count(evs, keikoupp::event::trend_down) == 1);
     REQUIRE(evs.size() == 2);  // 分類変化時のみ発火 (フラット維持中は追加発火なし)
+}
+
+TEST_CASE("non-finite input is ignored without corrupting state") {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    auto cb = [](keikoupp::event, double, double) {};
+    keikoupp::analyzer<TimeMode::fixed, CFG, decltype(cb)> a{cb};
+    keikoupp::analyzer<TimeMode::fixed, CFG, decltype(cb)> ref{cb};
+    for (int i = 0; i < 40; ++i) {
+        const double v = 10.0 + 2.0 * (i % 2 ? 1.0 : -1.0);
+        a.push(v);
+        ref.push(v);
+    }
+    for (int i = 0; i < 30; ++i) {
+        a.push(nan);
+        a.push(inf);
+        a.push(-inf);
+    }
+    REQUIRE(a.ema() == ref.ema());
+    REQUIRE(a.slope() == ref.slope());
+    for (int i = 0; i < 40; ++i) {
+        const double v = 10.0 + 2.0 * (i % 2 ? 1.0 : -1.0);
+        a.push(v);
+        ref.push(v);
+        REQUIRE(a.ema() == ref.ema());
+        REQUIRE(a.slope() == ref.slope());
+    }
+}
+
+TEST_CASE("non-finite timestamps and values are ignored in realtime mode") {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    keikoupp::analyzer<TimeMode::realtime, CFG> a;
+    for (int i = 0; i < 40; ++i) a.push(static_cast<double>(i), 10.0 + i);
+    a.push(nan, 1.0);
+    a.push(inf, 1.0);
+    a.push(40.0, nan);
+    a.push(41.0, inf);
+    REQUIRE(a.slope() == Approx(1.0).margin(1e-9));
+    REQUIRE(a.forecast(50.0) == Approx(a.ema() + 11.0).margin(1e-9));
+    REQUIRE(!std::isnan(a.ema()));
+}
+
+TEST_CASE("detail containers guard empty pop and overflow insert") {
+    keikoupp::ring_buffer<int, 2> rb;
+    rb.pop_front();
+    REQUIRE(rb.empty());
+    keikoupp::sorted_median<2> sm;
+    sm.insert(1.0);
+    sm.insert(2.0);
+    sm.insert(3.0);
+    REQUIRE(sm.size() == 2);
+    double vals[1]{1.0};
+    REQUIRE(std::isnan(keikoupp::detail::select_kth(vals, 0, 0)));
+    REQUIRE(std::isnan(keikoupp::detail::select_kth(vals, 1, 1)));
 }
 
 TEST_CASE("realtime mode: push(t, v) EMA, slope, forecast") {
