@@ -104,3 +104,41 @@ TEST_CASE("forecast extrapolates and interpolates along the fitted line") {
     REQUIRE(a.slope() == Approx(5.0).margin(0.05));
     REQUIRE(a.forecast(5.0) == Approx(5.0).margin(0.5));
 }
+
+TEST_CASE("realtime trend classification is invariant to time unit") {
+    constexpr auto CFG = keikoupp::Config{0.2, 20.0, 100.0, 20.0, 200.0, 20, 3};
+    keikoupp::analyzer<TimeMode::realtime, CFG> up_sec, up_ms;
+    keikoupp::analyzer<TimeMode::realtime, CFG> down_sec, down_ms;
+    keikoupp::analyzer<TimeMode::realtime, CFG> flat_sec, flat_ms;
+    for (int i = 0; i < 60; ++i) {
+        const double noise = 0.01 * (i % 2 ? 1.0 : -1.0);
+        const double t = static_cast<double>(i);
+        const double v_up = 10.0 + 0.05 * i + noise;
+        const double v_down = 10.0 - 0.05 * i + noise;
+        const double v_flat = 10.0 + noise;
+        up_sec.push(t, v_up);
+        up_ms.push(t * 1000.0, v_up);
+        down_sec.push(t, v_down);
+        down_ms.push(t * 1000.0, v_down);
+        flat_sec.push(t, v_flat);
+        flat_ms.push(t * 1000.0, v_flat);
+    }
+    REQUIRE(up_sec.trend() == up_ms.trend());
+    REQUIRE(up_sec.trend() == decltype(up_sec)::trend::rising);
+    REQUIRE(down_sec.trend() == down_ms.trend());
+    REQUIRE(down_sec.trend() == decltype(down_sec)::trend::falling);
+    REQUIRE(flat_sec.trend() == flat_ms.trend());
+    REQUIRE(flat_sec.trend() == decltype(flat_sec)::trend::flat);
+
+    // 不等間隔サンプリングでも、時間単位を変えずに同じ傾向になる
+    keikoupp::analyzer<TimeMode::realtime, CFG> irr_sec, irr_ms;
+    double t = 0.0;
+    for (int i = 0; i < 60; ++i) {
+        const double v = 10.0 + 0.05 * i + 0.01 * (i % 2 ? 1.0 : -1.0);
+        irr_sec.push(t, v);
+        irr_ms.push(t * 1000.0, v);
+        t += (i % 2 ? 1.0 : 3.0);
+    }
+    REQUIRE(irr_sec.trend() == irr_ms.trend());
+    REQUIRE(irr_sec.trend() == decltype(irr_sec)::trend::rising);
+}
