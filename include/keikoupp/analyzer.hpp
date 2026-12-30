@@ -234,14 +234,19 @@ public:
     /**
      * @brief 現在の傾向分類。
      * @details 窓が満ちる前、または傾きが未算出 (NaN) のうちは unknown。
-     *          |slope| と MAD の粗い比較で rising / flat / falling を分岐する。
+     *          slope に窓内の平均サンプル間隔を掛けて 1 サンプルあたりの変化量に
+     *          揃え、MAD との粗い比較で rising / flat / falling を分岐する。
+     *          これにより realtime モードでも時間軸の単位に依存しない。
      */
     trend trend() const noexcept {
-        if (pts_.size() < C.window) return trend_t::unknown;
+        const std::size_t n = pts_.size();
+        if (n < C.window || n < 2) return trend_t::unknown;
         const double s = slope();
         if (detail::isnan_d(s)) return trend_t::unknown;
-        if (s > mad_) return trend_t::rising;
-        if (s < -mad_) return trend_t::falling;
+        const double span = pts_.at(n - 1).first - pts_.at(0).first;
+        const double per_step = s * span / static_cast<double>(n - 1);
+        if (per_step > mad_) return trend_t::rising;
+        if (per_step < -mad_) return trend_t::falling;
         return trend_t::flat;
     }
 

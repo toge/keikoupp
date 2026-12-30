@@ -138,7 +138,8 @@ int main() {
    `su = max(0, su + ds − shift_k)` が `shift_h` を超えたら `shift_up`、`sd = max(0, sd − ds − shift_k)` が `shift_h` を超えたら `shift_down` を発火し、該当 CUSUM を 0 にリセットする。
 5. **回帰**: 窓幅 `window` 点の (x, v) を部分和（O(1) 差分更新）で管理し、
    `slope = (n×Sxy − Sx×Sy) / (n×Sxx − Sx²)` で傾きを求める。窓未満や退化時は NaN。
-6. **トレンド判定**: 窓未満・傾き NaN は `unknown`。`slope > MAD` なら `rising`、`slope < −MAD` なら `falling`、いずれでもなければ `flat`。
+6. **トレンド判定**: 窓未満・傾き NaN は `unknown`。`slope` に窓内の平均サンプル間隔を掛けて 1 サンプルあたりの変化量に揃えた値が
+   `> MAD` なら `rising`、`< −MAD` なら `falling`、いずれでもなければ `flat`（realtime モードでも時間軸の単位に依存しない）。
    分類が **`rising` / `falling` に変化する遷移時のみ** `trend_up` / `trend_down` を発火する（`flat` への復帰は通知しない）。
 
 1 点の `push` 内で検知と通知が完結し、履歴は各 CUSUM と窓にのみ保持される。

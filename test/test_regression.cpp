@@ -104,3 +104,16 @@ TEST_CASE("forecast extrapolates and interpolates along the fitted line") {
     REQUIRE(a.slope() == Approx(5.0).margin(0.05));
     REQUIRE(a.forecast(5.0) == Approx(5.0).margin(0.5));
 }
+
+TEST_CASE("realtime trend classification is invariant to time unit") {
+    constexpr auto CFG = keikoupp::Config{0.2, 20.0, 100.0, 20.0, 200.0, 20, 3};
+    keikoupp::analyzer<TimeMode::realtime, CFG> sec;
+    keikoupp::analyzer<TimeMode::realtime, CFG> ms;
+    for (int i = 0; i < 60; ++i) {
+        const double v = 10.0 + 0.05 * i + 0.01 * (i % 2 ? 1.0 : -1.0);
+        sec.push(static_cast<double>(i), v);
+        ms.push(static_cast<double>(i) * 1000.0, v);
+    }
+    REQUIRE(sec.trend() == ms.trend());
+    REQUIRE(sec.trend() == decltype(sec)::trend::rising);
+}
