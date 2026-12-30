@@ -235,18 +235,32 @@ public:
 
     /**
      * @brief 回帰直線の傾き (窓未満・退化時は NaN)。
-     * @details 基準時刻 x0_ からの相対座標で管理した部分総和から
-     *          slope = (n*Sxy - Sx*Sy) / (n*Sxx - Sx*Sx) を求める。
-     *          絶対時刻の桁落ちを避けるため x0_ でシフトし、差分更新の
-     *          丸め誤差は定期的な再計算で打ち切る。
+     * @details 窓先頭点 (x0, y0) でシフトした上で窓平均で中心化し、
+     *          sum((x-mx)*(y-my)) / sum((x-mx)^2) を直接求める。
+     *          大きな絶対時刻・値のオフセットによる桁落ちと、差分更新の
+     *          丸め誤差蓄積を避ける。
      */
     double slope() const noexcept {
         const std::size_t n = pts_.size();
         if (n < C.window) return nan_;
         const double dn = static_cast<double>(n);
-        const double denom = dn * sxx_ - sx_ * sx_;
+        const double x0 = pts_.at(0).first;
+        const double y0 = pts_.at(0).second;
+        double sx = 0.0;
+        double sy = 0.0;
+        double sxx = 0.0;
+        double sxy = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double dx = pts_.at(i).first - x0;
+            const double dy = pts_.at(i).second - y0;
+            sx += dx;
+            sy += dy;
+            sxx += dx * dx;
+            sxy += dx * dy;
+        }
+        const double denom = sxx - sx * (sx / dn);
         if (!(denom > 0.0)) return nan_;
-        return (dn * sxy_ - sx_ * sy_) / denom;
+        return (sxy - sx * (sy / dn)) / denom;
     }
 
     /**
@@ -291,9 +305,6 @@ private:
     ring_buffer<std::pair<double, double>, C.window> pts_;  ///< 回帰窓 (x, v)
     ring_buffer<double, C.window> res_;                  ///< 残差 (v - ema) の窓
     sorted_median<C.window> res_med_;                    ///< 残差のスライディングメディアン
-    double x0_ = 0.0;                                ///< 回帰の基準時刻 (相対座標用)
-    double sx_ = 0.0, sy_ = 0.0, sxx_ = 0.0, sxy_ = 0.0;  ///< 相対座標の回帰部分総和
-    std::size_t since_rebase_ = 0;                   ///< 部分総和の最終再計算からの push 数
     double mad_ = 0.0;                               ///< MAD ノイズ尺度 (下限済み)
 
     trend_t last_trend_ = trend_t::unknown;  ///< 直前の傾向分類 (変化検知用)
@@ -346,26 +357,8 @@ private:
             sd_ = 0.0;
         }
 
-        // 回帰窓を更新 (窓幅超過で最古点を押し出す)
-        if (pts_.empty()) x0_ = x;
-        if (pts_.size() == C.window) {
-            const auto [ox, ov] = pts_.front();
-            pts_.pop_front();
-            const double dux = ox - x0_;
-            sx_ -= dux;
-            sy_ -= ov;
-            sxx_ -= dux * dux;
-            sxy_ -= dux * ov;
-        }
+        // 回帰窓を更新 (満杯時は最古点を上書き)
         pts_.push_back({x, v});
-        const double ux = x - x0_;
-        sx_ += ux;
-        sy_ += v;
-        sxx_ += ux * ux;
-        sxy_ += ux * v;
-        if (++since_rebase_ >= 256) {
-            recompute_sums();
-        }
 
         // 傾向分類が rising / falling に変わったらトレンドイベント
         const trend_t t = trend();
@@ -394,27 +387,6 @@ private:
         detail::array<double, C.window> c{};
         for (std::size_t i = 0; i < n; ++i) c[i] = detail::fabs_d(res_.at(i) - med);
         return 1.4826 * detail::select_kth(c.buf_, n, n / 2);
-    }
-
-    /**
-     * @brief 回帰部分総和を窓内の点からベース時刻を現在の先頭点に合わせて再計算する。
-     * @details 差分更新で蓄積した丸め誤差を打ち切り、基準時刻を窓に追随させる。
-     */
-    void recompute_sums() noexcept {
-        x0_ = pts_.empty() ? 0.0 : pts_.at(0).first;
-        sx_ = 0.0;
-        sy_ = 0.0;
-        sxx_ = 0.0;
-        sxy_ = 0.0;
-        for (std::size_t i = 0; i < pts_.size(); ++i) {
-            const double ux = pts_.at(i).first - x0_;
-            const double v = pts_.at(i).second;
-            sx_ += ux;
-            sy_ += v;
-            sxx_ += ux * ux;
-            sxy_ += ux * v;
-        }
-        since_rebase_ = 0;
     }
 
     /**
