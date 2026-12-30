@@ -48,6 +48,53 @@ TEST_CASE("fixed and realtime agree for unit-spaced input") {
     REQUIRE(ra.slope() == Approx(fa.slope()).margin(0.05));
 }
 
+TEST_CASE("slope is accurate with large absolute timestamps") {
+    keikoupp::analyzer<TimeMode::realtime, CFG> a;
+    constexpr double t0 = 1'700'000'000.0;
+    for (int i = 0; i < 100; ++i) {
+        a.push(t0 + 60.0 * i, 1000.0 - 2.0 * i);
+    }
+    REQUIRE(a.slope() == Approx(-2.0 / 60.0).margin(1e-9));
+}
+
+TEST_CASE("slope does not drift over long streams") {
+    keikoupp::analyzer<TimeMode::realtime, CFG> a;
+    for (int i = 0; i < 100000; ++i) {
+        a.push(1'700'000'000.0 + 60.0 * i, 5.0 * i);
+    }
+    REQUIRE(a.slope() == Approx(5.0 / 60.0).margin(1e-9));
+}
+
+TEST_CASE("slope handles large y offset, timestamp jump, and degenerate x") {
+    {
+        keikoupp::analyzer<TimeMode::fixed, CFG> a;
+        for (int i = 0; i < 100; ++i) a.push(1e12 + 1e-4 * i);
+        REQUIRE(a.slope() == Approx(1e-4).margin(1e-6));
+    }
+    {
+        keikoupp::analyzer<TimeMode::realtime, CFG> a;
+        a.push(0.0, 100.0);
+        for (int i = 1; i < 100; ++i) {
+            a.push(1'700'000'000.0 + 1.0 * i, 1000.0 - 2.0 * i);
+        }
+        REQUIRE(a.slope() == Approx(-2.0).margin(1e-9));
+    }
+    {
+        keikoupp::analyzer<TimeMode::realtime, CFG> a;
+        for (int i = 0; i < 5; ++i) a.push(static_cast<double>(i), static_cast<double>(i));
+        for (int i = 0; i < 50; ++i) a.push(10.2, static_cast<double>(i));
+        REQUIRE(a.slope() != a.slope());  // NaN
+    }
+}
+
+TEST_CASE("slope recovers immediately after a huge spike leaves the window") {
+    keikoupp::analyzer<TimeMode::fixed, CFG> a;
+    for (int i = 0; i < 100; ++i) a.push(static_cast<double>(i));
+    a.push(1e16);
+    for (int i = 0; i < 60; ++i) a.push(static_cast<double>(101 + i));
+    REQUIRE(a.slope() == Approx(1.0).margin(1e-9));
+}
+
 TEST_CASE("forecast extrapolates and interpolates along the fitted line") {
     // 計画書の 2 点のみ版では回帰窓 (window=40) が満ちず slope が NaN になるため、
     // 同じ直線 (t, 5t) を 40 点投入して窓を満たす構成に変更した。

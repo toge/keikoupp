@@ -235,14 +235,32 @@ public:
 
     /**
      * @brief 回帰直線の傾き (窓未満・退化時は NaN)。
-     * @details O(1) 差分更新の部分総和から
-     *          slope = (n*Sxy - Sx*Sy) / (n*Sxx - Sx*Sx) を求める。
+     * @details 窓先頭点 (x0, y0) でシフトした上で窓平均で中心化し、
+     *          sum((x-mx)*(y-my)) / sum((x-mx)^2) を直接求める。
+     *          大きな絶対時刻・値のオフセットによる桁落ちと、差分更新の
+     *          丸め誤差蓄積を避ける。
      */
     double slope() const noexcept {
-        if (pts_.size() < C.window) return nan_;
-        const double denom = static_cast<double>(pts_.size()) * sxx_ - sx_ * sx_;
-        if (denom == 0.0) return nan_;
-        return (static_cast<double>(pts_.size()) * sxy_ - sx_ * sy_) / denom;
+        const std::size_t n = pts_.size();
+        if (n < C.window) return nan_;
+        const double dn = static_cast<double>(n);
+        const double x0 = pts_.at(0).first;
+        const double y0 = pts_.at(0).second;
+        double sx = 0.0;
+        double sy = 0.0;
+        double sxx = 0.0;
+        double sxy = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double dx = pts_.at(i).first - x0;
+            const double dy = pts_.at(i).second - y0;
+            sx += dx;
+            sy += dy;
+            sxx += dx * dx;
+            sxy += dx * dy;
+        }
+        const double denom = sxx - sx * (sx / dn);
+        if (!(denom > 0.0)) return nan_;
+        return (sxy - sx * (sy / dn)) / denom;
     }
 
     /**
@@ -287,7 +305,6 @@ private:
     ring_buffer<std::pair<double, double>, C.window> pts_;  ///< 回帰窓 (x, v)
     ring_buffer<double, C.window> res_;                  ///< 残差 (v - ema) の窓
     sorted_median<C.window> res_med_;                    ///< 残差のスライディングメディアン
-    double sx_ = 0.0, sy_ = 0.0, sxx_ = 0.0, sxy_ = 0.0;  ///< 回帰部分和
     double mad_ = 0.0;                               ///< MAD ノイズ尺度 (下限済み)
 
     trend_t last_trend_ = trend_t::unknown;  ///< 直前の傾向分類 (変化検知用)
@@ -340,20 +357,8 @@ private:
             sd_ = 0.0;
         }
 
-        // 回帰窓の O(1) 差分更新 (窓幅超過で最古点を押し出す)
-        if (pts_.size() == C.window) {
-            const auto [ox, ov] = pts_.front();
-            pts_.pop_front();
-            sx_ -= ox;
-            sy_ -= ov;
-            sxx_ -= ox * ox;
-            sxy_ -= ox * ov;
-        }
+        // 回帰窓を更新 (満杯時は最古点を上書き)
         pts_.push_back({x, v});
-        sx_ += x;
-        sy_ += v;
-        sxx_ += x * x;
-        sxy_ += x * v;
 
         // 傾向分類が rising / falling に変わったらトレンドイベント
         const trend_t t = trend();
