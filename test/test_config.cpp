@@ -9,7 +9,7 @@
 
 using namespace keikoupp;
 
-// ponytail: analyzer<...> は Task 3 で定義されるため、ここでは型のみ検証する。
+// analyzer<...> とは独立に、config.hpp / event.hpp の NTTP 利用可否のみを検証する。
 template <TimeMode M>
 struct mode_tag {};
 
