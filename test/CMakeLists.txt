@@ -5,7 +5,7 @@ target_compile_features(smoke PUBLIC cxx_std_23)
 add_test(NAME smoke COMMAND smoke)
 
 # wasip1/wasip2 ターゲット時は Catch2 をスキップ（Catch2 が <signal.h> 等の WASI 未対応ヘッダに依存するため）
-if(VCPKG_TARGET_TRIPLET MATCHES "wasm32-wasip[12]")
+if(CMAKE_SYSTEM_NAME STREQUAL "WASI" OR VCPKG_TARGET_TRIPLET MATCHES "wasm32-wasip[12]")
   return()
 endif()
 

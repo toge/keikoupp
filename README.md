@@ -177,6 +177,7 @@ file build/test/smoke # WebAssembly
 ## ビルド
 
 ライブラリ本体はヘッダオンリーで依存ゼロ。Catch2（vcpkg）はテストとサンプルのみに必要。
+トップレベルビルドではテスト・サンプルが既定で有効で、`-DKEIKOUPP_BUILD_TESTS=OFF` で無効化できる（サブプロジェクトとして取り込んだ場合は無効）。
 
 ### インストール / find_package
 

@@ -3,21 +3,23 @@ cmake_minimum_required(VERSION 3.25)
 set(KEIKOUPP_VERSION "0.1.0")
 project(keikoupp VERSION ${KEIKOUPP_VERSION} LANGUAGES CXX)
 
-option(BUILD_TEST "Enable tests" ON)
+if(PROJECT_IS_TOP_LEVEL)
+    option(KEIKOUPP_BUILD_TESTS "Enable tests" ON)
 
-# wasip1/wasip2 では例外を無効化 (wasi-sdk は例外ランタイムを提供しない)
-if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
-    add_compile_options(-fno-exceptions)
+    # wasip1/wasip2 では例外を無効化 (wasi-sdk は例外ランタイムを提供しない)
+    if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
+        add_compile_options(-fno-exceptions)
+    endif()
+
+    if (CMAKE_COMPILER_IS_GNUCXX)
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -pedantic")
+        set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -g3")
+    endif()
+
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_CXX_EXTENSIONS OFF)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 endif()
-
-if (CMAKE_COMPILER_IS_GNUCXX)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -pedantic")
-    set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -g3")
-endif()
-
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(GNUInstallDirs)
 
@@ -55,7 +57,7 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/keikoupp
 )
 
-if(BUILD_TEST)
+if(PROJECT_IS_TOP_LEVEL AND KEIKOUPP_BUILD_TESTS)
     enable_testing()
     add_subdirectory(test)
     add_subdirectory(example)
