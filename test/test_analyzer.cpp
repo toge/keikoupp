@@ -118,28 +118,57 @@ TEST_CASE("trend fires only when classification changes") {
 TEST_CASE("non-finite input is ignored without corrupting state") {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
-    auto cb = [](keikoupp::event, double, double) {};
-    keikoupp::analyzer<TimeMode::fixed, CFG, decltype(cb)> a{cb};
-    keikoupp::analyzer<TimeMode::fixed, CFG, decltype(cb)> ref{cb};
+    std::vector<keikoupp::event> evs_a;
+    std::vector<keikoupp::event> evs_ref;
+    auto cb_a = [&](keikoupp::event e, double, double) { evs_a.push_back(e); };
+    auto cb_ref = [&](keikoupp::event e, double, double) { evs_ref.push_back(e); };
+    keikoupp::analyzer<TimeMode::fixed, CFG, decltype(cb_a)> a{cb_a};
+    keikoupp::analyzer<TimeMode::fixed, CFG, decltype(cb_ref)> ref{cb_ref};
     for (int i = 0; i < 40; ++i) {
         const double v = 10.0 + 2.0 * (i % 2 ? 1.0 : -1.0);
         a.push(v);
         ref.push(v);
     }
+    const std::size_t events_before = evs_a.size();
     for (int i = 0; i < 30; ++i) {
         a.push(nan);
         a.push(inf);
         a.push(-inf);
     }
+    REQUIRE(evs_a.size() == events_before);
     REQUIRE(a.ema() == ref.ema());
     REQUIRE(a.slope() == ref.slope());
+    REQUIRE(static_cast<int>(a.trend()) == static_cast<int>(ref.trend()));
+    REQUIRE(a.spike() == ref.spike());
     for (int i = 0; i < 40; ++i) {
         const double v = 10.0 + 2.0 * (i % 2 ? 1.0 : -1.0);
         a.push(v);
         ref.push(v);
         REQUIRE(a.ema() == ref.ema());
         REQUIRE(a.slope() == ref.slope());
+        REQUIRE(static_cast<int>(a.trend()) == static_cast<int>(ref.trend()));
+        REQUIRE(a.spike() == ref.spike());
     }
+    REQUIRE(evs_a == evs_ref);
+}
+
+TEST_CASE("finite input whose residual overflows is ignored") {
+    std::vector<keikoupp::event> evs;
+    auto cb = [&](keikoupp::event e, double, double) { evs.push_back(e); };
+    keikoupp::analyzer<TimeMode::fixed, CFG, decltype(cb)> a{cb};
+    keikoupp::analyzer<TimeMode::fixed, CFG, decltype(cb)> ref{cb};
+    a.push(1e308);
+    ref.push(1e308);
+    const std::size_t events_before = evs.size();
+    a.push(-1e308);  // 1e308 - (-1e308) は +Inf になるため無視
+    REQUIRE(evs.size() == events_before);
+    REQUIRE(a.ema() == ref.ema());
+    a.push(1e308);
+    ref.push(1e308);
+    REQUIRE(a.ema() == ref.ema());
+    REQUIRE(a.slope() != a.slope());
+    REQUIRE(ref.slope() != ref.slope());
+    REQUIRE(a.spike() == ref.spike());
 }
 
 TEST_CASE("non-finite timestamps and values are ignored in realtime mode") {
@@ -165,6 +194,9 @@ TEST_CASE("detail containers guard empty pop and overflow insert") {
     sm.insert(2.0);
     sm.insert(3.0);
     REQUIRE(sm.size() == 2);
+    keikoupp::sorted_median<2> sm_nan;
+    sm_nan.insert(std::numeric_limits<double>::quiet_NaN());
+    REQUIRE(sm_nan.size() == 0);
     double vals[1]{1.0};
     REQUIRE(std::isnan(keikoupp::detail::select_kth(vals, 0, 0)));
     REQUIRE(std::isnan(keikoupp::detail::select_kth(vals, 1, 1)));

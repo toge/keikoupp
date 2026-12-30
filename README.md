@@ -154,6 +154,7 @@ int main() {
 
 - 標準ヘッダは `<cstddef>` `<cstring>` `<limits>` `<utility>` のみ。`<algorithm>` / `<array>` / `<cmath>` / `<functional>` は不使用。`isnan` / `abs` / `max` と MAD のメディアン選択 (quickselect) は自前実装、コールバックは型消去せずテンプレート引数で固定。
 - 動的確保・例外送出なし（`std::function` を使わない）。`wasip1` + `wasi-sdk` ではそのままビルドできます。
+- NaN / ±Inf の判定は IEEE 754 準拠を前提とする（`-ffast-math` / `-ffinite-math-only` では最適化により無効化される）。
 - wasip1 ターゲット時（`VCPKG_TARGET_TRIPLET=wasm32-wasip1`）は Catch2 をビルドせず `smoke` テストのみ検証します（Catch2 が `<signal.h>` 等の WASI 未対応ヘッダに依存するため）。
 
 ### vcpkg + cmake で wasm32-wasip1 をビルドする
