@@ -176,6 +176,7 @@ struct sorted_median {
  *          テンプレート引数で型を固定する。既定は何もしない noop_event_callback。
  */
 template <TimeMode M, Config C, typename Callback = noop_event_callback>
+    requires (detail::valid_config(C))
 struct analyzer {
     /// @brief トレンド分類。
     enum class trend { rising, flat, falling, unknown };

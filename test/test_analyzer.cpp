@@ -282,6 +282,16 @@ concept has_next = requires(A& a) { a.next(); };
 template <typename A>
 concept has_forecast = requires(A& a) { a.forecast(1.0); };
 
+template <keikoupp::Config C>
+concept has_analyzer = requires { typename keikoupp::analyzer<TimeMode::fixed, C>; };
+
+TEST_CASE("invalid Config is rejected by analyzer constraint") {
+    STATIC_REQUIRE(has_analyzer<CFG>);
+    STATIC_REQUIRE(!has_analyzer<keikoupp::Config{0.0, 1.0, 4.0, 0.5, 3.0, 20, 3}>);
+    STATIC_REQUIRE(!has_analyzer<keikoupp::Config{0.1, 1.0, 4.0, 0.5, 3.0, 0, 3}>);
+    STATIC_REQUIRE(!has_analyzer<keikoupp::Config{0.1, 1.0, 4.0, 0.5, 3.0, 20, 0}>);
+}
+
 TEST_CASE("wrong-mode member calls are rejected at compile time") {
     using fixed_an = keikoupp::analyzer<TimeMode::fixed, CFG>;
     using rt_an = keikoupp::analyzer<TimeMode::realtime, CFG>;

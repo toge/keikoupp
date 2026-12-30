@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
+#include <limits>
 #include <type_traits>
 
 #include <keikoupp/config.hpp>
@@ -36,6 +37,34 @@ TEST_CASE("Config has expected default-construction and fields") {
     STATIC_REQUIRE(std::is_same_v<decltype(c.window), std::size_t>);
     STATIC_REQUIRE(std::is_same_v<decltype(c.spike_confirm), std::size_t>);
     STATIC_REQUIRE(sizeof(Config) == 5 * sizeof(double) + 2 * sizeof(std::size_t));
+}
+
+TEST_CASE("config validation accepts valid values and rejects invalid ones") {
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    STATIC_REQUIRE(detail::valid_config(Config{0.1, 1.0, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(detail::valid_config(Config{1.0, 0.0, 0.0, 0.0, 0.0, 2, 1}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.0, 1.0, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{-0.1, 1.0, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{1.1, 1.0, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{nan, 1.0, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{inf, 1.0, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{-inf, 1.0, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, -1.0, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, nan, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, inf, 4.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, -1.0, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, nan, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, inf, 0.5, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, -1.0, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, nan, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, inf, 3.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, 0.5, -1.0, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, 0.5, nan, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, 0.5, inf, 20, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, 0.5, 3.0, 0, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, 0.5, 3.0, 1, 3}));
+    STATIC_REQUIRE(!detail::valid_config(Config{0.1, 1.0, 4.0, 0.5, 3.0, 20, 0}));
 }
 
 TEST_CASE("time_mode and event are scoped enums usable in NTTP") {
