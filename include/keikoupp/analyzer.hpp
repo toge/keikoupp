@@ -176,11 +176,8 @@ struct sorted_median {
  *          テンプレート引数で型を固定する。既定は何もしない noop_event_callback。
  */
 template <TimeMode M, Config C, typename Callback = noop_event_callback>
+    requires (detail::valid_config(C))
 struct analyzer {
-    static_assert(detail::valid_config(C),
-                  "keikoupp::Config の値が不正です: alpha は (0, 1]、k/h は非負の有限値、"
-                  "window >= 2、spike_confirm > 0 が必要です");
-
     /// @brief トレンド分類。
     enum class trend { rising, flat, falling, unknown };
 
