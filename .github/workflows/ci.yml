@@ -367,6 +367,15 @@ jobs:
           /opt/wasi-sdk/bin/clang --version
           /opt/wasi-sdk/bin/clang++ --version
 
+      - name: Install wasmtime
+        run: |
+          WASMTIME_VERSION=$(curl -s https://api.github.com/repos/bytecodealliance/wasmtime/releases/latest | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
+          curl -sSL "https://github.com/bytecodealliance/wasmtime/releases/latest/download/wasmtime-v${WASMTIME_VERSION}-x86_64-linux.tar.xz" -o /tmp/wasmtime.tar.xz
+          tar -xf /tmp/wasmtime.tar.xz -C /tmp
+          WASMTIME_DIR="/tmp/wasmtime-v${WASMTIME_VERSION}-x86_64-linux"
+          echo "${WASMTIME_DIR}" >> $GITHUB_PATH
+          "${WASMTIME_DIR}/wasmtime" --version
+
       - name: Restore vcpkg cache
         uses: actions/cache@v4
         with:
@@ -398,6 +407,11 @@ jobs:
           file build/example/example_sensor | grep -q WebAssembly
           file build/example/example_bandwidth | grep -q WebAssembly
           file build/example/example_demo | grep -q WebAssembly
+
+      - name: Run wasip1 smoke and demo under wasmtime
+        run: |
+          wasmtime build/test/smoke
+          wasmtime build/example/example_demo
 
       - name: Verify headers compile (hosted & wasm)
         run: |
@@ -489,6 +503,11 @@ jobs:
           file build/example/example_sensor | grep -q WebAssembly
           file build/example/example_bandwidth | grep -q WebAssembly
           file build/example/example_demo | grep -q WebAssembly
+
+      - name: Run wasip2 smoke and demo under wasmtime
+        run: |
+          wasmtime build/test/smoke
+          wasmtime build/example/example_demo
 
       - name: Verify headers compile (wasip2)
         run: |
