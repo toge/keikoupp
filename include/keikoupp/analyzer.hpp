@@ -22,7 +22,12 @@ constexpr double fabs_d(double x) noexcept { return x < 0.0 ? -x : x; }
 constexpr double max_d(double a, double b) noexcept { return a < b ? b : a; }
 
 /// @brief NaN 判定 (std::isnan 代替。IEEE 754 では NaN だけが x != x)。
+/// @note IEEE 754 準拠が前提。`-ffast-math` / `-ffinite-math-only` では畳み込まれる。
 constexpr bool isnan_d(double x) noexcept { return x != x; }
+
+/// @brief 有限値判定 (std::isfinite 代替。NaN / ±Inf では x - x が NaN になる)。
+/// @note IEEE 754 準拠が前提。`-ffast-math` / `-ffinite-math-only` では畳み込まれる。
+constexpr bool isfinite_d(double x) noexcept { return x - x == 0.0; }
 
 /// @brief std::array の最小代替 (WASI minimal でも動的確保なしで動作するよう自前実装)。
 template <typename T, std::size_t N>
@@ -36,6 +41,7 @@ struct array {
 /// <algorithm> の nth_element を避け WASI minimal でもビルドできるよう自前実装。平均 O(W)。
 /// 残差の定常時 (すべて同値) でも Hoare 分割により 1 回の分割で打ち切りとなる。
 inline double select_kth(double* c, std::size_t n, std::size_t k) noexcept {
+    if (n == 0 || k >= n) return std::numeric_limits<double>::quiet_NaN();
     std::ptrdiff_t lo = 0;
     std::ptrdiff_t hi = static_cast<std::ptrdiff_t>(n) - 1;
     while (lo < hi) {
@@ -103,6 +109,7 @@ struct ring_buffer {
         }
     }
     void pop_front() noexcept {
+        if (size_ == 0) return;
         --size_;
         if (++head_ >= N) head_ -= N;
     }
@@ -119,6 +126,7 @@ struct sorted_median {
     std::size_t size() const noexcept { return sz_; }
 
     void insert(const double v) noexcept {
+        if (sz_ >= N || detail::isnan_d(v)) return;
         std::size_t lo = 0, hi = sz_;
         while (lo < hi) {
             const std::size_t mid = (lo + hi) >> 1;
@@ -195,7 +203,9 @@ public:
      * @note TimeMode::realtime では宣言されない (誤用はコンパイル時拒否)。
      */
     void push(const double v) requires (M == TimeMode::fixed) {
-        push_impl(static_cast<double>(n_++), v);
+        if (!detail::isfinite_d(v)) return;
+        if (!push_impl(static_cast<double>(n_), v)) return;
+        ++n_;
     }
 
     /**
@@ -205,8 +215,9 @@ public:
      * @note TimeMode::fixed では宣言されない (誤用はコンパイル時拒否)。
      */
     void push(const double t, const double v) requires (M == TimeMode::realtime) {
+        if (!detail::isfinite_d(t) || !detail::isfinite_d(v)) return;
+        if (!push_impl(t, v)) return;
         ++n_;
-        push_impl(t, v);
     }
 
     /**
@@ -315,10 +326,16 @@ private:
      * @details EMA 更新 → 残差・MAD 更新 → spike / shift CUSUM 検知 → 回帰窓
      *          更新 → 傾向変化検知、の順で処理し、検知したイベントは即座に
      *          コールバックへ通知する。
+     * @return 残差が有限なら true。有限値同士の減算がオーバーフローした場合は
+     *         状態を変更せず false を返す。
      */
-    void push_impl(const double x, const double v) {
+    bool push_impl(const double x, const double v) {
         const double prev = ema_;
-        if (detail::isnan_d(prev)) {
+        const bool first = detail::isnan_d(prev);
+        const double d = first ? 0.0 : v - prev;
+        if (!detail::isfinite_d(d)) return false;  // 有限値同士の減算オーバーフロー対策
+
+        if (first) {
             ema_ = v;  // 第 1 点でシード
         } else {
             ema_ = C.alpha * v + (1.0 - C.alpha) * prev;
@@ -327,7 +344,6 @@ private:
         last_t_ = x;
 
         // 残差 (v - ema) の更新と MAD ノイズ尺度の更新
-        const double d = detail::isnan_d(prev) ? 0.0 : v - prev;
         add_residual(d);
         mad_ = detail::max_d(1e-12, residual_mad());  // 0 除算回避の下限
 
@@ -370,6 +386,7 @@ private:
                 fire(event::trend_down);
             }
         }
+        return true;
     }
 
     /**
