@@ -75,7 +75,8 @@ struct noop_event_callback {
 };
 
 /// @brief 固定長リングバッファ。満杯時の push_back は最古要素を上書きする。
-// ponytail: 分岐で剰余を代替 (N は定数のため %N は magic mul に展開されるが、分岐の方が 1.7-10% 速い)
+/// @details インデックス計算の剰余は分岐で代替する。N は定数のため `% N` は
+///          magic mul に展開されるが、分岐の方が 1.7-10% 速い。
 template <typename T, std::size_t N>
 struct ring_buffer {
     detail::array<T, N> buf_{};
@@ -118,7 +119,7 @@ struct ring_buffer {
 
 /// @brief スライディング窓の中央値。ソート済み配列+二分探索+memmove で O(W) だが
 /// W<=120 典型で RB-tree (multiset) の確保/ポインタ追跡より 18% 速く、キャッシュ効率も高い。
-// ponytail: 旧 sliding_median (multiset 2分割) は確保コストが高く、W=1000 でも 5% 遅い
+/// @details 旧 sliding_median (multiset 2分割) は確保コストが高く、W=1000 でも 5% 遅い。
 template <std::size_t N>
 struct sorted_median {
     detail::array<double, N> buf_{};
@@ -403,8 +404,9 @@ private:
      *          quickselect 1 回 (平均 O(W)。Hoare 分割のため定常時の同値偏りにも強い)。
      *          動的確保なし。旧実装 (<algorithm> nth_element) と同じ
      *          upper median (c[n/2]) を返す。
+     * @note WASI minimal 対応のため `<algorithm>` の nth_element は使わず
+     *       detail::select_kth を使用する。
      */
-    // ponytail: <algorithm> nth_element を避け WASI minimal 対応 → detail::select_kth
     double residual_mad() const noexcept {
         const std::size_t n = res_.size();
         if (n == 0) return 0.0;
