@@ -600,7 +600,7 @@ private:
     }
 
     /**
-     * @brief 回帰部分総和を窓内の点から再計算し、基準点を窓の先頭点に合わせる。
+     * @brief 回帰部分総和を窓内の点から再計算し、基準点を窓の平均値に合わせる。
      */
     void rebase_regression() noexcept {
         since_rebase_ = 0;
