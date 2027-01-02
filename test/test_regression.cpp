@@ -256,6 +256,23 @@ TEST_CASE("realtime slope stays accurate for symmetric stationary patterns") {
     }
 }
 
+TEST_CASE("slope handles huge finite values without syy overflow rebase loop") {
+    {
+        keikoupp::analyzer<TimeMode::fixed, CFG> a;
+        for (int i = 0; i <= 100; ++i) {
+            a.push(1e200 * (1.0 + 1e-3 * i));
+        }
+        REQUIRE(a.slope() == Approx(1e197).epsilon(1e-9));
+    }
+    {
+        keikoupp::analyzer<TimeMode::realtime, CFG> a;
+        for (int i = 0; i <= 100; ++i) {
+            a.push(60.0 * i, 1e200 * (1.0 + 1e-3 * i));
+        }
+        REQUIRE(a.slope() == Approx(1e197 / 60.0).epsilon(1e-9));
+    }
+}
+
 TEST_CASE("slope handles tiny values without underflow-triggered rebase") {
     {
         keikoupp::analyzer<TimeMode::fixed, CFG> a;
