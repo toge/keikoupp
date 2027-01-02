@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 
 #include <keikoupp/analyzer.hpp>
 
@@ -179,6 +180,92 @@ TEST_CASE("slope stays scale-invariant for small signals and moderate spikes") {
             a.push(60.0 * i, i == 40 ? 1e3 : 1e-15 * i);
         }
         REQUIRE(a.slope() == Approx(1e-15 / 60.0).margin(1e-26));
+    }
+}
+
+TEST_CASE("slope recovers after graduated decaying spikes leave the window") {
+    {
+        keikoupp::analyzer<TimeMode::fixed, CFG> a;
+        for (int i = 0; i <= 95; ++i) {
+            double v = static_cast<double>(i);
+            if (i == 40) v = 1e20;
+            if (i == 41) v = 1e17;
+            if (i == 42) v = 1e14;
+            if (i == 43) v = 1e11;
+            if (i == 44) v = 1e8;
+            if (i == 45) v = 1e5;
+            a.push(v);
+            if (i >= 85) REQUIRE(a.slope() == Approx(1.0).margin(1e-9));
+        }
+    }
+    {
+        keikoupp::analyzer<TimeMode::realtime, CFG> a;
+        for (int i = 0; i <= 95; ++i) {
+            double v = static_cast<double>(i);
+            if (i == 40) v = 1e20;
+            if (i == 41) v = 1e17;
+            if (i == 42) v = 1e14;
+            if (i == 43) v = 1e11;
+            if (i == 44) v = 1e8;
+            if (i == 45) v = 1e5;
+            a.push(60.0 * i, v);
+            if (i >= 85) REQUIRE(a.slope() == Approx(1.0 / 60.0).margin(1e-9));
+        }
+    }
+    {
+        keikoupp::analyzer<TimeMode::fixed, CFG> a;
+        for (int i = 0; i <= 105; ++i) {
+            double v = static_cast<double>(i);
+            if (i >= 40 && i < 58) v = 1e20 * std::pow(0.1, i - 40);
+            a.push(v);
+            if (i >= 97) REQUIRE(a.slope() == Approx(1.0).margin(1e-9));
+        }
+    }
+}
+
+TEST_CASE("realtime slope stays accurate for symmetric stationary patterns") {
+    constexpr std::size_t W = 40;
+    std::array<double, W> xw{}, yw{};
+    keikoupp::analyzer<TimeMode::realtime, CFG> a;
+    const double pattern[4] = {8.0, 12.0, 12.0, 8.0};
+    for (int i = 0; i < 200; ++i) {
+        const double t = 60.0 * i;
+        const double v = pattern[i % 4];
+        a.push(t, v);
+        xw[static_cast<std::size_t>(i) % W] = t;
+        yw[static_cast<std::size_t>(i) % W] = v;
+        if (i >= static_cast<int>(W) - 1) {
+            double mx = 0.0;
+            double my = 0.0;
+            for (std::size_t k = 0; k < W; ++k) {
+                mx += xw[k];
+                my += yw[k];
+            }
+            mx /= static_cast<double>(W);
+            my /= static_cast<double>(W);
+            double sxx = 0.0;
+            double sxy = 0.0;
+            for (std::size_t k = 0; k < W; ++k) {
+                const double dx = xw[k] - mx;
+                const double dy = yw[k] - my;
+                sxx += dx * dx;
+                sxy += dx * dy;
+            }
+            REQUIRE(a.slope() == Approx(sxy / sxx).margin(1e-9));
+        }
+    }
+}
+
+TEST_CASE("slope handles tiny values without underflow-triggered rebase") {
+    {
+        keikoupp::analyzer<TimeMode::fixed, CFG> a;
+        for (int i = 0; i <= 100; ++i) a.push(1e-200 * i);
+        REQUIRE(a.slope() == Approx(1e-200).margin(1e-214));
+    }
+    {
+        keikoupp::analyzer<TimeMode::realtime, CFG> a;
+        for (int i = 0; i <= 100; ++i) a.push(60.0 * i, 1e-200 * i);
+        REQUIRE(a.slope() == Approx(1e-200 / 60.0).margin(1e-216));
     }
 }
 
