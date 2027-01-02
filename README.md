@@ -132,12 +132,14 @@ int main() {
 
 1. **EMA 更新**: 1 点目は `ema = v` でシードし、以降 `ema = alpha × v + (1 − alpha) × ema` で更新する。
 2. **残差と MAD**: 残差 `d = v − prev_ema`（初回は 0）を窓幅 `window` のリングバッファで保持し、
-   `MAD = 1.4826 × median(|d − median(d)|)` を計算する。下限 `1e-12` を適用し、`ds = d / MAD` と正規化する。
+   `MAD = 1.4826 × median(|d − median(d)|)` を計算する（絶対偏差の中央値はソート済み残差配列上の二分探索で O(log W)）。
+   下限 `1e-12` を適用し、`ds = d / MAD` と正規化する。
 3. **スパイク検知**: `S = max(0, S + |ds| − spike_k)` を更新し、`S > spike_h` が `spike_confirm` 点連続したら `event::spike` を発火して `S` を 0 にリセットする。単発の外れ値は拾わない。
 4. **水準シフト検知**: 上向き・下向きに独立した CUSUM を持つ。
    `su = max(0, su + ds − shift_k)` が `shift_h` を超えたら `shift_up`、`sd = max(0, sd − ds − shift_k)` が `shift_h` を超えたら `shift_down` を発火し、該当 CUSUM を 0 にリセットする。
-5. **回帰**: 窓幅 `window` 点の (x, v) を部分和（O(1) 差分更新）で管理し、
-   `slope = (n×Sxy − Sx×Sy) / (n×Sxx − Sx²)` で傾きを求める。窓未満や退化時は NaN。
+5. **回帰**: 窓幅 `window` 点の回帰を基準点シフト付き部分和の O(1) 差分更新＋定期リベースで管理し、
+   `slope = (n×Sxy − Sx×Sy) / (n×Sxx − Sx²)` で傾きを求める（fixed は等間隔 x の分母が定数）。
+   桁落ちや極端値が疑われる場合は窓内の点からの直接計算にフォールバックする。窓未満や退化時は NaN。
 6. **トレンド判定**: 窓未満・傾き NaN は `unknown`。`slope` に窓内の平均サンプル間隔を掛けて 1 サンプルあたりの変化量に揃えた値が
    `> MAD` なら `rising`、`< −MAD` なら `falling`、いずれでもなければ `flat`（realtime モードでも時間軸の単位に依存しない。
    realtime モードでは時刻が単調非減少であることを前提とする）。
@@ -156,7 +158,7 @@ int main() {
 
 ### 実装上の配慮
 
-- 標準ヘッダは `<cstddef>` `<cstring>` `<limits>` `<utility>` のみ。`<algorithm>` / `<array>` / `<cmath>` / `<functional>` は不使用。`isnan` / `abs` / `max` と MAD のメディアン選択 (quickselect) は自前実装、コールバックは型消去せずテンプレート引数で固定。
+- 標準ヘッダは `<cstddef>` `<cstring>` `<limits>` `<utility>` のみ。`<algorithm>` / `<array>` / `<cmath>` / `<functional>` は不使用。`isnan` / `abs` / `max` と MAD の絶対偏差中央値選択（ソート済み配列上の二分探索）は自前実装、コールバックは型消去せずテンプレート引数で固定。
 - 動的確保・例外送出なし（`std::function` を使わない）。`wasip1` + `wasi-sdk` ではそのままビルドできます。
 - NaN / ±Inf の判定は IEEE 754 準拠を前提とする（`-ffast-math` / `-ffinite-math-only` では最適化により無効化される）。
 - wasip1/wasip2 ターゲット時（`CMAKE_SYSTEM_NAME=WASI` または `VCPKG_TARGET_TRIPLET=wasm32-wasip1` / `wasm32-wasip2`）は Catch2 をビルドせず `smoke` テストのみ検証します（Catch2 が `<signal.h>` 等の WASI 未対応ヘッダに依存するため）。
