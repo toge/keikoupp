@@ -197,9 +197,67 @@ TEST_CASE("detail containers guard empty pop and overflow insert") {
     keikoupp::sorted_median<2> sm_nan;
     sm_nan.insert(std::numeric_limits<double>::quiet_NaN());
     REQUIRE(sm_nan.size() == 0);
-    double vals[1]{1.0};
-    REQUIRE(std::isnan(keikoupp::detail::select_kth(vals, 0, 0)));
-    REQUIRE(std::isnan(keikoupp::detail::select_kth(vals, 1, 1)));
+}
+
+TEST_CASE("sorted_median lower_bound, insert, erase and replace") {
+    keikoupp::sorted_median<16> sm;
+    std::vector<double> ref;
+    auto check = [&]() {
+        REQUIRE(sm.size() == ref.size());
+        for (std::size_t i = 0; i < ref.size(); ++i) {
+            REQUIRE(sm.buf_.buf_[i] == ref[i]);
+        }
+    };
+    for (const double v : {5.0, 1.0, 7.0, 5.0, 3.0}) {
+        sm.insert(v);
+        ref.push_back(v);
+        std::sort(ref.begin(), ref.end());
+        check();
+    }
+    REQUIRE(sm.lower_bound(0, sm.size(), 0.0) == 0);
+    REQUIRE(sm.lower_bound(0, sm.size(), 3.0) == 1);
+    REQUIRE(sm.lower_bound(0, sm.size(), 4.0) == 2);
+    REQUIRE(sm.lower_bound(0, sm.size(), 5.0) == 2);
+    REQUIRE(sm.lower_bound(0, sm.size(), 9.0) == 5);
+
+    auto ref_replace = [&](const double old_v, const double new_v) {
+        if (std::isnan(new_v) || old_v == new_v) return;
+        const auto it = std::find(ref.begin(), ref.end(), old_v);
+        if (it == ref.end()) return;
+        ref.erase(it);
+        ref.push_back(new_v);
+        std::sort(ref.begin(), ref.end());
+    };
+    for (const auto [old_v, new_v] : std::vector<std::pair<double, double>>{
+             {5.0, 6.0}, {1.0, -1.0}, {7.0, 4.0}, {3.0, 3.0}, {99.0, 0.0}, {0.0, 2.0}}) {
+        sm.replace(old_v, new_v);
+        ref_replace(old_v, new_v);
+        check();
+    }
+    sm.replace(5.0, std::numeric_limits<double>::quiet_NaN());
+    check();
+
+    for (const double v : {5.0, 9.0, -1.0}) {
+        sm.erase(v);
+        const auto it = std::find(ref.begin(), ref.end(), v);
+        if (it != ref.end()) ref.erase(it);
+        check();
+    }
+}
+
+TEST_CASE("abs_dev_median_sorted matches brute-force upper median") {
+    for (std::size_t n = 1; n <= 40; ++n) {
+        std::vector<double> sorted;
+        for (std::size_t i = 0; i < n; ++i) {
+            sorted.push_back(static_cast<double>((i * 7) % 13 - 6 + (i * 3) % 5));
+        }
+        std::sort(sorted.begin(), sorted.end());
+        const double med = sorted[n / 2];
+        std::vector<double> dev;
+        for (const double x : sorted) dev.push_back(std::fabs(x - med));
+        std::sort(dev.begin(), dev.end());
+        REQUIRE(keikoupp::detail::abs_dev_median_sorted(sorted.data(), n) == dev[n / 2]);
+    }
 }
 
 TEST_CASE("realtime mode: push(t, v) EMA, slope, forecast") {

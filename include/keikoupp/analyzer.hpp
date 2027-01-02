@@ -37,34 +37,46 @@ struct array {
     constexpr T const& operator[](std::size_t i) const noexcept { return buf_[i]; }
 };
 
-/// @brief c[0..n-1] から k 番目に小さい値を選ぶ (quickselect, Hoare 分割)。
-/// <algorithm> の nth_element を避け WASI minimal でもビルドできるよう自前実装。平均 O(W)。
-/// 残差の定常時 (すべて同値) でも Hoare 分割により 1 回の分割で打ち切りとなる。
-inline double select_kth(double* c, std::size_t n, std::size_t k) noexcept {
-    if (n == 0 || k >= n) return std::numeric_limits<double>::quiet_NaN();
-    std::ptrdiff_t lo = 0;
-    std::ptrdiff_t hi = static_cast<std::ptrdiff_t>(n) - 1;
+/// @brief std::conditional_t の最小代替 (<type_traits> を避けるため自前実装)。
+template <bool B, typename TrueT, typename FalseT>
+struct select_type {
+    using type = FalseT;
+};
+template <typename TrueT, typename FalseT>
+struct select_type<true, TrueT, FalseT> {
+    using type = TrueT;
+};
+
+/// @brief 昇順配列 buf[0..n-1] の upper median からの絶対偏差の upper median を返す。
+/// @details 絶対偏差は中央値を境に左右 2 本の単調非減少列に分解できるため、
+///          2 列の k 番目要素を二分探索で O(log n) に求める。動的確保なし。
+inline double abs_dev_median_sorted(const double* const buf, const std::size_t n) noexcept {
+    if (n == 0) return std::numeric_limits<double>::quiet_NaN();
+    const std::size_t mid = n / 2;
+    const double med = buf[mid];
+    const std::size_t left_len = mid + 1;
+    const std::size_t right_len = n - 1 - mid;
+    const std::size_t need = mid + 1;  // 0-indexed upper median までの要素数
+    std::size_t lo = (need > right_len) ? (need - right_len) : 0;
+    std::size_t hi = (need < left_len) ? need : left_len;
     while (lo < hi) {
-        const double p = c[(lo + hi) / 2];
-        std::ptrdiff_t i = lo, j = hi;
-        while (i <= j) {
-            while (c[i] < p) ++i;
-            while (c[j] > p) --j;
-            if (i <= j) {
-                const double t = c[i];
-                c[i++] = c[j];
-                c[j--] = t;
-            }
-        }
-        if (k <= static_cast<std::size_t>(j)) {
-            hi = j;
-        } else if (k >= static_cast<std::size_t>(i)) {
-            lo = i;
+        const std::size_t i = (lo + hi + 1) / 2;
+        const std::size_t j = need - i;
+        // A(i-1) = med - buf[mid + 1 - i], B(j) = buf[mid + 1 + j] - med
+        const double a_left = med - buf[mid + 1 - i];
+        if (j < right_len && a_left > buf[mid + 1 + j] - med) {
+            hi = i - 1;
         } else {
-            break;  // j < k < i: 区間 [j+1, i-1] はすべて p と同値 → c[k] == p
+            lo = i;
         }
     }
-    return c[k];
+    const std::size_t i = lo;
+    const std::size_t j = need - i;
+    if (i == 0) return buf[mid + j] - med;
+    if (j == 0) return med - buf[mid + 1 - i];
+    const double a_left = med - buf[mid + 1 - i];
+    const double b_left = buf[mid + j] - med;
+    return a_left > b_left ? a_left : b_left;
 }
 
 }  // namespace detail
@@ -127,33 +139,49 @@ struct sorted_median {
 
     [[nodiscard]] std::size_t size() const noexcept { return sz_; }
 
+    [[nodiscard]] std::size_t lower_bound(const std::size_t begin, const std::size_t end,
+                                          const double v) const noexcept {
+        std::size_t base = begin;
+        std::size_t len = end - begin;
+        while (len > 1) {
+            const std::size_t half = len >> 1;
+            base += (buf_[base + half] < v) ? half : 0;
+            len -= half;
+        }
+        return base + (len > 0 && buf_[base] < v);
+    }
+
     void insert(const double v) noexcept {
         if (sz_ >= N || detail::isnan_d(v)) return;
-        std::size_t lo = 0, hi = sz_;
-        while (lo < hi) {
-            const std::size_t mid = (lo + hi) >> 1;
-            if (buf_[mid] < v) lo = mid + 1;
-            else hi = mid;
-        }
-        if (sz_ > lo) std::memmove(&buf_[lo + 1], &buf_[lo], (sz_ - lo) * sizeof(double));
-        buf_[lo] = v;
+        const std::size_t pos = lower_bound(0, sz_, v);
+        if (sz_ > pos) std::memmove(&buf_[pos + 1], &buf_[pos], (sz_ - pos) * sizeof(double));
+        buf_[pos] = v;
         ++sz_;
     }
 
     void erase(const double v) noexcept {
-        std::size_t lo = 0, hi = sz_;
-        while (lo < hi) {
-            const std::size_t mid = (lo + hi) >> 1;
-            if (buf_[mid] < v) lo = mid + 1;
-            else hi = mid;
-        }
-        for (std::size_t i = lo; i < sz_; ++i) {
-            if (buf_[i] == v) {
-                if (i + 1 < sz_) std::memmove(&buf_[i], &buf_[i + 1], (sz_ - i - 1) * sizeof(double));
-                --sz_;
-                return;
+        const std::size_t pos = lower_bound(0, sz_, v);
+        if (pos >= sz_ || buf_[pos] != v) return;
+        if (pos + 1 < sz_) std::memmove(&buf_[pos], &buf_[pos + 1], (sz_ - pos - 1) * sizeof(double));
+        --sz_;
+    }
+
+    void replace(const double old_v, const double new_v) noexcept {
+        if (sz_ == 0 || detail::isnan_d(new_v) || old_v == new_v) return;
+        const std::size_t old_pos = lower_bound(0, sz_, old_v);
+        if (old_pos >= sz_ || buf_[old_pos] != old_v) return;
+        if (new_v > old_v) {
+            const std::size_t ins = lower_bound(old_pos + 1, sz_, new_v);
+            if (ins > old_pos + 1) {
+                std::memmove(&buf_[old_pos], &buf_[old_pos + 1], (ins - old_pos - 1) * sizeof(double));
             }
-            if (buf_[i] > v) break;
+            buf_[ins - 1] = new_v;
+        } else {
+            const std::size_t ins = lower_bound(0, old_pos, new_v);
+            if (ins < old_pos) {
+                std::memmove(&buf_[ins + 1], &buf_[ins], (old_pos - ins) * sizeof(double));
+            }
+            buf_[ins] = new_v;
         }
     }
 
@@ -246,8 +274,11 @@ public:
         if (n < C.window || n < 2) return trend_t::unknown;
         const double s = slope();
         if (detail::isnan_d(s)) return trend_t::unknown;
-        const double span = detail::fabs_d(pts_.at(n - 1).first - pts_.at(0).first);
-        const double per_step = s * (span / static_cast<double>(C.window - 1));
+        double per_step = s;
+        if constexpr (M == TimeMode::realtime) {
+            const double span = detail::fabs_d(pts_.at(n - 1).first - pts_.at(0).first);
+            per_step = s * (span / static_cast<double>(C.window - 1));
+        }
         if (per_step > mad_) return trend_t::rising;
         if (per_step < -mad_) return trend_t::falling;
         return trend_t::flat;
@@ -255,32 +286,30 @@ public:
 
     /**
      * @brief 回帰直線の傾き (窓未満・退化時は NaN)。
-     * @details 窓先頭点 (x0, y0) でシフトした上で窓平均で中心化し、
-     *          sum((x-mx)*(y-my)) / sum((x-mx)^2) を直接求める。
-     *          大きな絶対時刻・値のオフセットによる桁落ちと、差分更新の
-     *          丸め誤差蓄積を避ける。
+     * @details 窓を基準点でシフトした部分総和を O(1) 差分更新し、定期的・
+     *          必要時に窓から再計算する。fixed は等間隔 x の分母が定数なので
+     *          分子のみを管理する。桁落ちや丸め誤差蓄積が疑われる場合は
+     *          窓内の点からの直接計算にフォールバックする。
      */
     [[nodiscard]] double slope() const noexcept {
         const std::size_t n = pts_.size();
-        if (n < C.window) return nan_;
-        const double dn = static_cast<double>(n);
-        const double x0 = pts_.at(0).first;
-        const double y0 = pts_.at(0).second;
-        double sx = 0.0;
-        double sy = 0.0;
-        double sxx = 0.0;
-        double sxy = 0.0;
-        for (std::size_t i = 0; i < n; ++i) {
-            const double dx = pts_.at(i).first - x0;
-            const double dy = pts_.at(i).second - y0;
-            sx += dx;
-            sy += dy;
-            sxx += dx * dx;
-            sxy += dx * dy;
+        if (n < C.window || n < 2) return nan_;
+        if constexpr (M == TimeMode::fixed) {
+            if (!detail::isfinite_d(sxy_)) return slope_direct_fixed();
+            return sxy_ / fixed_sxx_;
+        } else {
+            if (sxx_ == 0.0) return nan_;
+            if (!detail::isfinite_d(sx_) || !detail::isfinite_d(sy_)
+                || !detail::isfinite_d(sxx_) || !detail::isfinite_d(sxy_)) {
+                return slope_direct_realtime();
+            }
+            const double dn = static_cast<double>(n);
+            const double denom = sxx_ - sx_ * (sx_ / dn);
+            if (!(denom > 0.0) || denom <= sxx_ * 1e-12) return slope_direct_realtime();
+            const double num = sxy_ - sx_ * (sy_ / dn);
+            if (!detail::isfinite_d(num)) return slope_direct_realtime();
+            return num / denom;
         }
-        const double denom = sxx - sx * (sx / dn);
-        if (!(denom > 0.0)) return nan_;
-        return (sxy - sx * (sy / dn)) / denom;
     }
 
     /**
@@ -311,6 +340,11 @@ public:
 
 private:
     static constexpr double nan_ = std::numeric_limits<double>::quiet_NaN();
+    static constexpr double fixed_sxx_ = static_cast<double>(C.window)
+        * (static_cast<double>(C.window) * static_cast<double>(C.window) - 1.0) / 12.0;
+    static constexpr std::size_t rebase_interval_ = C.window > 64 ? C.window : 64;
+    using pts_value_t = typename detail::select_type<
+        M == TimeMode::fixed, double, std::pair<double, double>>::type;
 
     double ema_ = nan_;                 ///< 指数移動平均 (第 1 点でシード)
     double last_v_ = nan_;              ///< 直近の値
@@ -322,10 +356,19 @@ private:
     double su_ = 0.0;                   ///< shift 検知用 CUSUM (上方向)
     double sd_ = 0.0;                   ///< shift 検知用 CUSUM (下方向)
 
-    ring_buffer<std::pair<double, double>, C.window> pts_;  ///< 回帰窓 (x, v)
-    ring_buffer<double, C.window> res_;                  ///< 残差 (v - ema) の窓
-    sorted_median<C.window> res_med_;                    ///< 残差のスライディングメディアン
-    double mad_ = 0.0;                               ///< MAD ノイズ尺度 (下限済み)
+    ring_buffer<pts_value_t, C.window> pts_;  ///< 回帰窓 (fixed: y のみ, realtime: (x, y))
+    ring_buffer<double, C.window> res_;       ///< 残差 (v - ema) の窓
+    sorted_median<C.window> res_med_;         ///< 残差のスライディングメディアン
+
+    double x_base_ = 0.0;  ///< 回帰部分総和の基準 x
+    double y_base_ = 0.0;  ///< 回帰部分総和の基準 y
+    double sx_ = 0.0;      ///< 基準点からの x 差分和
+    double sy_ = 0.0;      ///< 基準点からの y 差分和
+    double sxx_ = 0.0;     ///< 基準点からの x 差分二乗和
+    double sxy_ = 0.0;     ///< realtime: dx*dy 和, fixed: 中心化 x 重み付き y 和
+    double reg_scale_ = 0.0;  ///< 上記差分の絶対值和 (極端値検出用)
+    std::size_t since_rebase_ = 0;  ///< 回帰部分総和の最終再計算からの push 数
+    double mad_ = 0.0;                ///< MAD ノイズ尺度 (下限済み)
 
     trend_t last_trend_ = trend_t::unknown;  ///< 直前の傾向分類 (変化検知用)
     Callback cb_{};  ///< イベントコールバック (テンプレート引数で型固定)
@@ -382,8 +425,8 @@ private:
             sd_ = 0.0;
         }
 
-        // 回帰窓を更新 (満杯時は最古点を上書き)
-        pts_.push_back({x, v});
+        // 回帰窓と O(1) 差分部分総和を更新
+        update_regression(x, v);
 
         // 傾向分類が rising / falling に変わったらトレンドイベント
         const trend_t t = trend();
@@ -399,21 +442,206 @@ private:
     }
 
     /**
+     * @brief 回帰窓へ点を追加し、基準点シフト済みの部分総和を O(1) で更新する。
+     * @details 窓満杯時は最古点を押し出し、極端な値や桁落ちの疑いがある場合と
+     *          `rebase_interval_` ごとに窓から再計算する。
+     */
+    void update_regression(const double x, const double v) noexcept {
+        if constexpr (M == TimeMode::fixed) {
+            if (pts_.size() < C.window) {
+                if (pts_.empty()) y_base_ = v;
+                pts_.push_back(v);
+                const std::size_t j = pts_.size() - 1;
+                const double mean_x = 0.5 * static_cast<double>(C.window - 1);
+                const double dy = v - y_base_;
+                sy_ += dy;
+                sxy_ += (static_cast<double>(j) - mean_x) * dy;
+                reg_scale_ += detail::fabs_d(dy);
+                ++since_rebase_;
+                return;
+            }
+            const double old_y = pts_.front();
+            const double old_dy = old_y - y_base_;
+            const double new_dy = v - y_base_;
+            const double old_abs = detail::fabs_d(old_dy);
+            const double new_abs = detail::fabs_d(new_dy);
+            const double scale_before = reg_scale_;
+            sxy_ = sxy_ - sy_
+                + 0.5 * static_cast<double>(C.window + 1) * old_dy
+                + 0.5 * static_cast<double>(C.window - 1) * new_dy;
+            sy_ = sy_ - old_dy + new_dy;
+            reg_scale_ = reg_scale_ - old_abs + new_abs;
+            pts_.push_back(v);
+            ++since_rebase_;
+            const double max_term = detail::max_d(old_abs, new_abs);
+            const double min_scale = scale_before < detail::fabs_d(reg_scale_)
+                ? scale_before : detail::fabs_d(reg_scale_);
+            const bool extreme = max_term > 1e4 * detail::max_d(min_scale, 1.0);
+            if (!detail::isfinite_d(sxy_) || !detail::isfinite_d(sy_)
+                || !detail::isfinite_d(reg_scale_) || extreme
+                || since_rebase_ >= rebase_interval_) {
+                rebase_regression();
+            }
+        } else {
+            if (pts_.size() < C.window) {
+                if (pts_.empty()) {
+                    x_base_ = x;
+                    y_base_ = v;
+                }
+                pts_.push_back({x, v});
+                const double dx = x - x_base_;
+                const double dy = v - y_base_;
+                sx_ += dx;
+                sy_ += dy;
+                sxx_ += dx * dx;
+                sxy_ += dx * dy;
+                reg_scale_ += detail::fabs_d(dx) + detail::fabs_d(dy);
+                ++since_rebase_;
+                return;
+            }
+            const auto old = pts_.front();
+            const double old_dx = old.first - x_base_;
+            const double old_dy = old.second - y_base_;
+            const double new_dx = x - x_base_;
+            const double new_dy = v - y_base_;
+            const double old_abs = detail::fabs_d(old_dx) + detail::fabs_d(old_dy);
+            const double new_abs = detail::fabs_d(new_dx) + detail::fabs_d(new_dy);
+            const double scale_before = reg_scale_;
+            sx_ += new_dx - old_dx;
+            sy_ += new_dy - old_dy;
+            sxx_ += new_dx * new_dx - old_dx * old_dx;
+            sxy_ += new_dx * new_dy - old_dx * old_dy;
+            reg_scale_ = reg_scale_ - old_abs + new_abs;
+            pts_.push_back({x, v});
+            ++since_rebase_;
+            bool force_rebase = !detail::isfinite_d(sx_) || !detail::isfinite_d(sy_)
+                || !detail::isfinite_d(sxx_) || !detail::isfinite_d(sxy_)
+                || !detail::isfinite_d(reg_scale_) || sxx_ < 0.0;
+            if (!force_rebase && sxx_ > 0.0) {
+                const double dn = static_cast<double>(C.window);
+                const double denom = sxx_ - sx_ * (sx_ / dn);
+                if (!detail::isfinite_d(denom) || !(denom > 0.0) || denom <= sxx_ * 1e-12) {
+                    force_rebase = true;
+                }
+            }
+            const double max_term = detail::max_d(
+                detail::max_d(detail::fabs_d(old_dx), detail::fabs_d(old_dy)),
+                detail::max_d(detail::fabs_d(new_dx), detail::fabs_d(new_dy)));
+            const double min_scale = scale_before < detail::fabs_d(reg_scale_)
+                ? scale_before : detail::fabs_d(reg_scale_);
+            const bool extreme = max_term > 1e4 * detail::max_d(min_scale, 1.0);
+            if (force_rebase || extreme || since_rebase_ >= rebase_interval_) {
+                rebase_regression();
+            }
+        }
+    }
+
+    /**
+     * @brief 回帰部分総和を窓内の点から再計算し、基準点を窓の先頭点に合わせる。
+     */
+    void rebase_regression() noexcept {
+        since_rebase_ = 0;
+        const std::size_t n = pts_.size();
+        if (n == 0) return;
+        const std::size_t head = pts_.head_;
+        if constexpr (M == TimeMode::fixed) {
+            const double* const data = pts_.buf_.buf_;
+            y_base_ = data[head];
+            sy_ = 0.0;
+            sxy_ = 0.0;
+            reg_scale_ = 0.0;
+            const double mean_x = 0.5 * static_cast<double>(C.window - 1);
+            std::size_t j = 0;
+            auto accum = [&](const double y) noexcept {
+                const double dy = y - y_base_;
+                sy_ += dy;
+                sxy_ += (static_cast<double>(j) - mean_x) * dy;
+                reg_scale_ += detail::fabs_d(dy);
+                ++j;
+            };
+            if (n == C.window) {
+                for (std::size_t i = head; i < C.window; ++i) accum(data[i]);
+                for (std::size_t i = 0; i < head; ++i) accum(data[i]);
+            } else {
+                for (std::size_t i = 0; i < n; ++i) accum(data[i]);
+            }
+        } else {
+            const auto* const data = pts_.buf_.buf_;
+            x_base_ = data[head].first;
+            y_base_ = data[head].second;
+            sx_ = 0.0;
+            sy_ = 0.0;
+            sxx_ = 0.0;
+            sxy_ = 0.0;
+            reg_scale_ = 0.0;
+            auto accum = [&](const std::pair<double, double>& p) noexcept {
+                const double dx = p.first - x_base_;
+                const double dy = p.second - y_base_;
+                sx_ += dx;
+                sy_ += dy;
+                sxx_ += dx * dx;
+                sxy_ += dx * dy;
+                reg_scale_ += detail::fabs_d(dx) + detail::fabs_d(dy);
+            };
+            if (n == C.window) {
+                for (std::size_t i = head; i < C.window; ++i) accum(data[i]);
+                for (std::size_t i = 0; i < head; ++i) accum(data[i]);
+            } else {
+                for (std::size_t i = 0; i < n; ++i) accum(data[i]);
+            }
+        }
+    }
+
+    /**
+     * @brief fixed モードの傾きを窓内の y から直接計算する (フォールバック用)。
+     */
+    double slope_direct_fixed() const noexcept {
+        const std::size_t n = pts_.size();
+        const double mean_x = 0.5 * static_cast<double>(C.window - 1);
+        const double y0 = pts_.at(0);
+        double sxy = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            sxy += (static_cast<double>(i) - mean_x) * (pts_.at(i) - y0);
+        }
+        return sxy / fixed_sxx_;
+    }
+
+    /**
+     * @brief realtime モードの傾きを窓内の点から直接計算する (フォールバック用)。
+     */
+    double slope_direct_realtime() const noexcept {
+        const std::size_t n = pts_.size();
+        if (n < C.window || n < 2) return nan_;
+        const double dn = static_cast<double>(n);
+        const double x0 = pts_.at(0).first;
+        const double y0 = pts_.at(0).second;
+        double sx = 0.0;
+        double sy = 0.0;
+        double sxx = 0.0;
+        double sxy = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double dx = pts_.at(i).first - x0;
+            const double dy = pts_.at(i).second - y0;
+            sx += dx;
+            sy += dy;
+            sxx += dx * dx;
+            sxy += dx * dy;
+        }
+        const double denom = sxx - sx * (sx / dn);
+        if (!(denom > 0.0)) return nan_;
+        return (sxy - sx * (sy / dn)) / denom;
+    }
+
+    /**
      * @brief 残差窓から MAD = 1.4826 * median(|r - median(r)|) を求める。
-     * @details 内側 median はスライディングメディアンで O(1)、外側 median は
-     *          quickselect 1 回 (平均 O(W)。Hoare 分割のため定常時の同値偏りにも強い)。
-     *          動的確保なし。旧実装 (<algorithm> nth_element) と同じ
-     *          upper median (c[n/2]) を返す。
-     * @note WASI minimal 対応のため `<algorithm>` の nth_element は使わず
-     *       detail::select_kth を使用する。
+     * @details 内側 median はソート済み配列から O(1)、外側 median は中央値を境に
+     *          左右 2 本の単調非減少列へ分解して二分探索するため O(log W)。
+     *          動的確保なし。旧実装と同じ upper median を返す。
      */
     double residual_mad() const noexcept {
         const std::size_t n = res_.size();
         if (n == 0) return 0.0;
-        const double med = res_med_.median();
-        detail::array<double, C.window> c{};
-        for (std::size_t i = 0; i < n; ++i) c[i] = detail::fabs_d(res_.at(i) - med);
-        return 1.4826 * detail::select_kth(c.buf_, n, n / 2);
+        return 1.4826 * detail::abs_dev_median_sorted(res_med_.buf_.buf_, n);
     }
 
     /**
@@ -421,8 +649,10 @@ private:
      */
     void add_residual(const double d) noexcept {
         if (res_.size() == C.window) {
-            res_med_.erase(res_.front());
-            res_.pop_front();
+            const double old = res_.front();
+            res_.push_back(d);
+            res_med_.replace(old, d);
+            return;
         }
         res_.push_back(d);
         res_med_.insert(d);
