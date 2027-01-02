@@ -72,7 +72,6 @@ inline double abs_dev_median_sorted(const double* const buf, const std::size_t n
     }
     const std::size_t i = lo;
     const std::size_t j = need - i;
-    if (i == 0) return buf[mid + j] - med;
     if (j == 0) return med - buf[mid + 1 - i];
     const double a_left = med - buf[mid + 1 - i];
     const double b_left = buf[mid + j] - med;
@@ -141,6 +140,7 @@ struct sorted_median {
 
     [[nodiscard]] std::size_t lower_bound(const std::size_t begin, const std::size_t end,
                                           const double v) const noexcept {
+        if (begin >= end) return begin;
         std::size_t base = begin;
         std::size_t len = end - begin;
         while (len > 1) {
@@ -298,16 +298,22 @@ public:
             if (!detail::isfinite_d(sxy_)) return slope_direct_fixed();
             return sxy_ / fixed_sxx_;
         } else {
-            if (sxx_ == 0.0) return nan_;
+            if (sxx_ == 0.0 && sx_ == 0.0) return nan_;
             if (!detail::isfinite_d(sx_) || !detail::isfinite_d(sy_)
                 || !detail::isfinite_d(sxx_) || !detail::isfinite_d(sxy_)) {
                 return slope_direct_realtime();
             }
             const double dn = static_cast<double>(n);
             const double denom = sxx_ - sx_ * (sx_ / dn);
-            if (!(denom > 0.0) || denom <= sxx_ * 1e-12) return slope_direct_realtime();
-            const double num = sxy_ - sx_ * (sy_ / dn);
-            if (!detail::isfinite_d(num)) return slope_direct_realtime();
+            if (!(denom > 0.0) || denom <= sxx_ * 1e-6) return slope_direct_realtime();
+            const double sy_mean = sy_ / dn;
+            const double term = sx_ * sy_mean;
+            const double num = sxy_ - term;
+            const double mag = detail::max_d(detail::fabs_d(sxy_), detail::fabs_d(term));
+            if (!detail::isfinite_d(num)
+                || (mag > 0.0 && detail::fabs_d(num) <= mag * 1e-6)) {
+                return slope_direct_realtime();
+            }
             return num / denom;
         }
     }
@@ -365,8 +371,10 @@ private:
     double sx_ = 0.0;      ///< 基準点からの x 差分和
     double sy_ = 0.0;      ///< 基準点からの y 差分和
     double sxx_ = 0.0;     ///< 基準点からの x 差分二乗和
+    double syy_ = 0.0;     ///< 基準点からの y 差分二乗和
     double sxy_ = 0.0;     ///< realtime: dx*dy 和, fixed: 中心化 x 重み付き y 和
-    double reg_scale_ = 0.0;  ///< 上記差分の絶対值和 (極端値検出用)
+    double reg_scale_x_ = 0.0;  ///< x 差分の絶対值和 (極端値検出用)
+    double reg_scale_y_ = 0.0;  ///< y 差分の絶対值和 (極端値検出用)
     std::size_t since_rebase_ = 0;  ///< 回帰部分総和の最終再計算からの push 数
     double mad_ = 0.0;                ///< MAD ノイズ尺度 (下限済み)
 
@@ -455,8 +463,9 @@ private:
                 const double mean_x = 0.5 * static_cast<double>(C.window - 1);
                 const double dy = v - y_base_;
                 sy_ += dy;
+                syy_ += dy * dy;
                 sxy_ += (static_cast<double>(j) - mean_x) * dy;
-                reg_scale_ += detail::fabs_d(dy);
+                reg_scale_y_ += detail::fabs_d(dy);
                 ++since_rebase_;
                 return;
             }
@@ -465,20 +474,24 @@ private:
             const double new_dy = v - y_base_;
             const double old_abs = detail::fabs_d(old_dy);
             const double new_abs = detail::fabs_d(new_dy);
-            const double scale_before = reg_scale_;
+            const double scale_before = reg_scale_y_;
             sxy_ = sxy_ - sy_
                 + 0.5 * static_cast<double>(C.window + 1) * old_dy
                 + 0.5 * static_cast<double>(C.window - 1) * new_dy;
             sy_ = sy_ - old_dy + new_dy;
-            reg_scale_ = reg_scale_ - old_abs + new_abs;
+            syy_ += new_dy * new_dy - old_dy * old_dy;
+            reg_scale_y_ = reg_scale_y_ - old_abs + new_abs;
             pts_.push_back(v);
             ++since_rebase_;
             const double max_term = detail::max_d(old_abs, new_abs);
-            const double min_scale = scale_before < detail::fabs_d(reg_scale_)
-                ? scale_before : detail::fabs_d(reg_scale_);
-            const bool extreme = max_term > 1e4 * detail::max_d(min_scale, 1.0);
+            const double min_scale = scale_before < detail::fabs_d(reg_scale_y_)
+                ? scale_before : detail::fabs_d(reg_scale_y_);
+            const bool extreme = max_term > 1e4 * min_scale;
+            const double centered_y = syy_ - sy_ * (sy_ / static_cast<double>(C.window));
+            const bool base_offset = sy_ != 0.0 && centered_y <= syy_ * 1e-8;
             if (!detail::isfinite_d(sxy_) || !detail::isfinite_d(sy_)
-                || !detail::isfinite_d(reg_scale_) || extreme
+                || !detail::isfinite_d(syy_) || !detail::isfinite_d(reg_scale_y_)
+                || syy_ < 0.0 || extreme || base_offset
                 || since_rebase_ >= rebase_interval_) {
                 rebase_regression();
             }
@@ -494,8 +507,10 @@ private:
                 sx_ += dx;
                 sy_ += dy;
                 sxx_ += dx * dx;
+                syy_ += dy * dy;
                 sxy_ += dx * dy;
-                reg_scale_ += detail::fabs_d(dx) + detail::fabs_d(dy);
+                reg_scale_x_ += detail::fabs_d(dx);
+                reg_scale_y_ += detail::fabs_d(dy);
                 ++since_rebase_;
                 return;
             }
@@ -504,32 +519,55 @@ private:
             const double old_dy = old.second - y_base_;
             const double new_dx = x - x_base_;
             const double new_dy = v - y_base_;
-            const double old_abs = detail::fabs_d(old_dx) + detail::fabs_d(old_dy);
-            const double new_abs = detail::fabs_d(new_dx) + detail::fabs_d(new_dy);
-            const double scale_before = reg_scale_;
+            const double old_abs_x = detail::fabs_d(old_dx);
+            const double new_abs_x = detail::fabs_d(new_dx);
+            const double old_abs_y = detail::fabs_d(old_dy);
+            const double new_abs_y = detail::fabs_d(new_dy);
+            const double scale_x_before = reg_scale_x_;
+            const double scale_y_before = reg_scale_y_;
             sx_ += new_dx - old_dx;
             sy_ += new_dy - old_dy;
             sxx_ += new_dx * new_dx - old_dx * old_dx;
+            syy_ += new_dy * new_dy - old_dy * old_dy;
             sxy_ += new_dx * new_dy - old_dx * old_dy;
-            reg_scale_ = reg_scale_ - old_abs + new_abs;
+            reg_scale_x_ = reg_scale_x_ - old_abs_x + new_abs_x;
+            reg_scale_y_ = reg_scale_y_ - old_abs_y + new_abs_y;
             pts_.push_back({x, v});
             ++since_rebase_;
+            const double dn = static_cast<double>(C.window);
             bool force_rebase = !detail::isfinite_d(sx_) || !detail::isfinite_d(sy_)
-                || !detail::isfinite_d(sxx_) || !detail::isfinite_d(sxy_)
-                || !detail::isfinite_d(reg_scale_) || sxx_ < 0.0;
-            if (!force_rebase && sxx_ > 0.0) {
-                const double dn = static_cast<double>(C.window);
+                || !detail::isfinite_d(sxx_) || !detail::isfinite_d(syy_)
+                || !detail::isfinite_d(sxy_) || !detail::isfinite_d(reg_scale_x_)
+                || !detail::isfinite_d(reg_scale_y_) || sxx_ < 0.0 || syy_ < 0.0
+                || (sxx_ == 0.0 && sx_ != 0.0) || (syy_ == 0.0 && sy_ != 0.0);
+            if (!force_rebase) {
                 const double denom = sxx_ - sx_ * (sx_ / dn);
-                if (!detail::isfinite_d(denom) || !(denom > 0.0) || denom <= sxx_ * 1e-12) {
+                if (sxx_ > 0.0
+                    && (!detail::isfinite_d(denom) || !(denom > 0.0)
+                        || denom <= sxx_ * 1e-6)) {
                     force_rebase = true;
                 }
             }
-            const double max_term = detail::max_d(
-                detail::max_d(detail::fabs_d(old_dx), detail::fabs_d(old_dy)),
-                detail::max_d(detail::fabs_d(new_dx), detail::fabs_d(new_dy)));
-            const double min_scale = scale_before < detail::fabs_d(reg_scale_)
-                ? scale_before : detail::fabs_d(reg_scale_);
-            const bool extreme = max_term > 1e4 * detail::max_d(min_scale, 1.0);
+            if (!force_rebase) {
+                const double sy_mean = sy_ / dn;
+                const double term = sx_ * sy_mean;
+                const double num = sxy_ - term;
+                const double mag = detail::max_d(detail::fabs_d(sxy_), detail::fabs_d(term));
+                if (!detail::isfinite_d(num)
+                    || (mag > 0.0 && detail::fabs_d(num) <= mag * 1e-6)) {
+                    force_rebase = true;
+                }
+            }
+            const double centered_y = syy_ - sy_ * (sy_ / dn);
+            if (sy_ != 0.0 && centered_y <= syy_ * 1e-8) force_rebase = true;
+            const double min_scale_x = scale_x_before < detail::fabs_d(reg_scale_x_)
+                ? scale_x_before : detail::fabs_d(reg_scale_x_);
+            const double min_scale_y = scale_y_before < detail::fabs_d(reg_scale_y_)
+                ? scale_y_before : detail::fabs_d(reg_scale_y_);
+            const double max_dx = detail::max_d(old_abs_x, new_abs_x);
+            const double max_dy = detail::max_d(old_abs_y, new_abs_y);
+            const bool extreme = max_dx > 1e4 * min_scale_x
+                || max_dy > 1e4 * min_scale_y;
             if (force_rebase || extreme || since_rebase_ >= rebase_interval_) {
                 rebase_regression();
             }
@@ -548,15 +586,17 @@ private:
             const double* const data = pts_.buf_.buf_;
             y_base_ = data[head];
             sy_ = 0.0;
+            syy_ = 0.0;
             sxy_ = 0.0;
-            reg_scale_ = 0.0;
+            reg_scale_y_ = 0.0;
             const double mean_x = 0.5 * static_cast<double>(C.window - 1);
             std::size_t j = 0;
             auto accum = [&](const double y) noexcept {
                 const double dy = y - y_base_;
                 sy_ += dy;
+                syy_ += dy * dy;
                 sxy_ += (static_cast<double>(j) - mean_x) * dy;
-                reg_scale_ += detail::fabs_d(dy);
+                reg_scale_y_ += detail::fabs_d(dy);
                 ++j;
             };
             if (n == C.window) {
@@ -572,16 +612,20 @@ private:
             sx_ = 0.0;
             sy_ = 0.0;
             sxx_ = 0.0;
+            syy_ = 0.0;
             sxy_ = 0.0;
-            reg_scale_ = 0.0;
+            reg_scale_x_ = 0.0;
+            reg_scale_y_ = 0.0;
             auto accum = [&](const std::pair<double, double>& p) noexcept {
                 const double dx = p.first - x_base_;
                 const double dy = p.second - y_base_;
                 sx_ += dx;
                 sy_ += dy;
                 sxx_ += dx * dx;
+                syy_ += dy * dy;
                 sxy_ += dx * dy;
-                reg_scale_ += detail::fabs_d(dx) + detail::fabs_d(dy);
+                reg_scale_x_ += detail::fabs_d(dx);
+                reg_scale_y_ += detail::fabs_d(dy);
             };
             if (n == C.window) {
                 for (std::size_t i = head; i < C.window; ++i) accum(data[i]);
@@ -639,7 +683,7 @@ private:
      *          動的確保なし。旧実装と同じ upper median を返す。
      */
     double residual_mad() const noexcept {
-        const std::size_t n = res_.size();
+        const std::size_t n = res_med_.size();
         if (n == 0) return 0.0;
         return 1.4826 * detail::abs_dev_median_sorted(res_med_.buf_.buf_, n);
     }

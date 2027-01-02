@@ -102,7 +102,7 @@ TEST_CASE("incremental slope matches direct regression over sliding windows") {
         real_x[slot] = t;
         yv[slot] = v;
         if (i >= static_cast<int>(W) - 1) {
-            REQUIRE(fixed.slope() == Approx(direct_slope(fixed_x)).margin(1e-7));
+            REQUIRE(fixed.slope() == Approx(direct_slope(fixed_x)).margin(1e-9));
             REQUIRE(realtime.slope() == Approx(direct_slope(real_x)).margin(1e-9));
         }
     }
@@ -134,6 +134,87 @@ TEST_CASE("slope handles large y offset, timestamp jump, and degenerate x") {
             a.push(60.0 * i, 1e12 + 1e-4 * i);
         }
         REQUIRE(a.slope() == Approx(1e-4 / 60.0).margin(1e-8));
+    }
+}
+
+TEST_CASE("slope recovers after a spike at the oldest point leaves the window") {
+    {
+        keikoupp::analyzer<TimeMode::fixed, CFG> a;
+        a.push(1e20);
+        for (int i = 1; i <= 62; ++i) {
+            a.push(static_cast<double>(i));
+            if (i >= 40) REQUIRE(a.slope() == Approx(1.0).margin(1e-9));
+        }
+    }
+    {
+        keikoupp::analyzer<TimeMode::realtime, CFG> a;
+        a.push(0.0, 1e20);
+        for (int i = 1; i <= 62; ++i) {
+            a.push(60.0 * i, static_cast<double>(i));
+            if (i >= 40) REQUIRE(a.slope() == Approx(1.0 / 60.0).margin(1e-9));
+        }
+    }
+    {
+        constexpr auto W100 = keikoupp::Config{0.2, 0.05, 1.0, 0.05, 1.0, 100, 2};
+        keikoupp::analyzer<TimeMode::fixed, W100> a;
+        a.push(0.0);
+        for (int i = 1; i <= 120; ++i) {
+            a.push(i == 1 ? 1e20 : static_cast<double>(i));
+            if (i >= 101) REQUIRE(a.slope() == Approx(1.0).margin(1e-9));
+        }
+    }
+}
+
+TEST_CASE("slope stays scale-invariant for small signals and moderate spikes") {
+    {
+        keikoupp::analyzer<TimeMode::fixed, CFG> a;
+        for (int i = 0; i <= 80; ++i) {
+            a.push(i == 40 ? 1e3 : 1e-15 * i);
+        }
+        REQUIRE(a.slope() == Approx(1e-15).margin(1e-24));
+    }
+    {
+        keikoupp::analyzer<TimeMode::realtime, CFG> a;
+        for (int i = 0; i <= 80; ++i) {
+            a.push(60.0 * i, i == 40 ? 1e3 : 1e-15 * i);
+        }
+        REQUIRE(a.slope() == Approx(1e-15 / 60.0).margin(1e-26));
+    }
+}
+
+TEST_CASE("realtime slope handles nanosecond timestamps with y spike") {
+    keikoupp::analyzer<TimeMode::realtime, CFG> a;
+    for (int i = 0; i <= 80; ++i) {
+        a.push(1e9 * i, i == 40 ? 1e15 : 1e-3 * i);
+    }
+    REQUIRE(a.slope() == Approx(1e-12).margin(1e-21));
+}
+
+TEST_CASE("slope recovers after a y level jump leaves the window") {
+    {
+        keikoupp::analyzer<TimeMode::fixed, CFG> a;
+        a.push(0.0);
+        for (int i = 1; i <= 50; ++i) {
+            a.push(1e12 + 1e-4 * i);
+            if (i >= 40) REQUIRE(a.slope() == Approx(1e-4).margin(1e-6));
+        }
+    }
+    {
+        keikoupp::analyzer<TimeMode::realtime, CFG> a;
+        a.push(0.0, 0.0);
+        for (int i = 1; i <= 50; ++i) {
+            a.push(60.0 * i, 1e12 + 1e-4 * i);
+            if (i >= 40) REQUIRE(a.slope() == Approx(1e-4 / 60.0).margin(1e-8));
+        }
+    }
+}
+
+TEST_CASE("realtime slope recovers after an x offset jump leaves the window") {
+    keikoupp::analyzer<TimeMode::realtime, CFG> a;
+    a.push(0.0, 0.0);
+    for (int i = 1; i <= 50; ++i) {
+        a.push(5e8 + 100.0 * i, 100.0 * i);
+        if (i >= 40) REQUIRE(a.slope() == Approx(1.0).margin(1e-9));
     }
 }
 

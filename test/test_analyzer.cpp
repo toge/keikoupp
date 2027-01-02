@@ -219,6 +219,7 @@ TEST_CASE("sorted_median lower_bound, insert, erase and replace") {
     REQUIRE(sm.lower_bound(0, sm.size(), 4.0) == 2);
     REQUIRE(sm.lower_bound(0, sm.size(), 5.0) == 2);
     REQUIRE(sm.lower_bound(0, sm.size(), 9.0) == 5);
+    REQUIRE(sm.lower_bound(3, 1, 1.0) == 3);
 
     auto ref_replace = [&](const double old_v, const double new_v) {
         if (std::isnan(new_v) || old_v == new_v) return;
